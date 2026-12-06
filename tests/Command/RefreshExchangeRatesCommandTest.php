@@ -15,6 +15,7 @@ use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\LockInterface;
 use Symfony\Component\Lock\Store\FlockStore;
 
+/** Проверяет обновление курсов через HTTP, Redis и файловую блокировку. */
 final class RefreshExchangeRatesCommandTest extends KernelTestCase
 {
     private array $savedEnvironment;
@@ -23,6 +24,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
     private CacheItemPoolInterface $pool;
     private ExchangeRateStoreInterface $store;
 
+    /** Изолирует окружение и каталог блокировок каждого теста. */
     protected function setUp(): void
     {
         parent::setUp();
@@ -36,6 +38,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
             'flock://'.$this->lockDirectory;
     }
 
+    /** Очищает тестовый кеш и восстанавливает окружение. */
     protected function tearDown(): void
     {
         try {
@@ -58,6 +61,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
         }
     }
 
+    /** Команда сохраняет выбранные курсы из HTTP-ответа в Redis. */
     public function testCommandSavesRatesFromHttpResponse(): void
     {
         $tester = $this->prepareCommand();
@@ -79,6 +83,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
         self::assertEqualsWithDelta(90.2736, $snapshot->rates['EUR'], 0.00000001);
     }
 
+    /** Ошибка источника сохраняет прежние курсы и освобождает блокировку. */
     public function testProviderFailurePreservesRatesAndReleasesLock(): void
     {
         $tester = $this->prepareCommand(
@@ -100,7 +105,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
 
         self::assertNotSame(Command::SUCCESS, $status);
         self::assertStringContainsString(
-            'The exchange rate provider is unavailable.',
+            'Сервис курсов валют недоступен.',
             $tester->getDisplay(),
         );
         self::assertEquals($previous, $this->store->get());
@@ -114,6 +119,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
         }
     }
 
+    /** Занятая блокировка предотвращает повторное обновление курсов. */
     public function testCommandSkipsUpdateWhenLockIsHeld(): void
     {
         $tester = $this->prepareCommand();
@@ -138,6 +144,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
         }
     }
 
+    /** Создаёт команду с настоящим HTTP-клиентом и очищенным тестовым кешем. */
     private function prepareCommand(
         string $path = '/scripts/XML_daily.asp',
     ): ApplicationTester {
@@ -160,6 +167,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
         return new ApplicationTester($application);
     }
 
+    /** Создаёт блокировку с тем же ресурсом и каталогом, что у команды. */
     private function createLock(): LockInterface
     {
         $factory = new LockFactory(

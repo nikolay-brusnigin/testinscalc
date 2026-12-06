@@ -10,17 +10,20 @@ use PHPUnit\Framework\TestCase;
 use Predis\Client;
 use Symfony\Component\Cache\Adapter\RedisAdapter;
 
+/** Проверяет хранение снимков курсов в настоящем Redis. */
 final class CachedExchangeRateStoreTest extends TestCase
 {
     private string $namespace;
     private RedisAdapter $pool;
 
+    /** Создаёт отдельное пространство ключей для каждого теста. */
     protected function setUp(): void
     {
         $this->namespace = 'test_fx_'.bin2hex(random_bytes(8));
         $this->pool = $this->createPool();
     }
 
+    /** Удаляет только ключи текущего теста. */
     protected function tearDown(): void
     {
         if (isset($this->pool)) {
@@ -28,6 +31,7 @@ final class CachedExchangeRateStoreTest extends TestCase
         }
     }
 
+    /** Сохранённый снимок читается другим экземпляром хранилища. */
     public function testSavesAndReadsSnapshot(): void
     {
         $snapshot = $this->createSnapshot();
@@ -40,6 +44,7 @@ final class CachedExchangeRateStoreTest extends TestCase
         self::assertEquals($snapshot, $reader->get());
     }
 
+    /** Отсутствующий снимок возвращается как null. */
     public function testMissingSnapshotReturnsNull(): void
     {
         $store = new CachedExchangeRateStore($this->pool, 60);
@@ -47,6 +52,7 @@ final class CachedExchangeRateStoreTest extends TestCase
         self::assertNull($store->get());
     }
 
+    /** Снимок становится недоступным после истечения срока хранения. */
     public function testExpiredSnapshotReturnsNull(): void
     {
         $store = new CachedExchangeRateStore($this->pool, 1);
@@ -59,6 +65,7 @@ final class CachedExchangeRateStoreTest extends TestCase
         self::assertNull($store->get());
     }
 
+    /** Создаёт Redis-пул в пространстве ключей текущего теста. */
     private function createPool(): RedisAdapter
     {
         return new RedisAdapter(
@@ -67,6 +74,7 @@ final class CachedExchangeRateStoreTest extends TestCase
         );
     }
 
+    /** Создаёт фиксированный снимок для проверки сохранения данных. */
     private function createSnapshot(): ExchangeRateSnapshot
     {
         return new ExchangeRateSnapshot(

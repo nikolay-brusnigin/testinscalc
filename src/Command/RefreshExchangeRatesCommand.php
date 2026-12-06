@@ -12,12 +12,14 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Lock\LockFactory;
 
+/** Обновляет курсы валют с защитой от параллельного запуска. */
 #[AsCommand(
     name: 'app:exchange-rates:refresh',
     description: 'Fetch exchange rates and save them in Redis.',
 )]
 final class RefreshExchangeRatesCommand extends Command
 {
+    /** Принимает сервис обновления и фабрику блокировок. */
     public function __construct(
         private readonly ExchangeRateUpdater $updater,
         private readonly LockFactory $lockFactory,
@@ -25,6 +27,7 @@ final class RefreshExchangeRatesCommand extends Command
         parent::__construct();
     }
 
+    /** Обновляет курсы или пропускает запуск при занятой блокировке. */
     protected function execute(
         InputInterface $input,
         OutputInterface $output,

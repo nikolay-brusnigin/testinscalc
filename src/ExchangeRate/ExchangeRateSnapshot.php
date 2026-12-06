@@ -6,9 +6,11 @@ namespace App\ExchangeRate;
 
 use Symfony\Component\DependencyInjection\Attribute\Exclude;
 
+/** Передаёт курсы валют, дату их действия и время получения. */
 #[Exclude]
 final readonly class ExchangeRateSnapshot
 {
+    /** Создаёт неизменяемый снимок курсов валют. */
     public function __construct(
         /** Дата актуальности курсов валют. */
         public \DateTimeImmutable $asOf,

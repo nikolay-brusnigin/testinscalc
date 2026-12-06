@@ -9,6 +9,7 @@ use App\ExchangeRate\ProviderUnavailableException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+/** Проверяет разбор XML ЦБ без сети и тестовых замен зависимостей. */
 final class CbrXmlParserTest extends TestCase
 {
     private const XML = <<<'XML'
@@ -32,6 +33,7 @@ final class CbrXmlParserTest extends TestCase
         </ValCurs>
         XML;
 
+    /** Парсер выбирает нужные валюты и учитывает номинал курса. */
     public function testParsesRequestedRatesPerCurrencyUnit(): void
     {
         $fetchedAt = new \DateTimeImmutable('2026-12-06T10:00:00+00:00');
@@ -65,6 +67,7 @@ final class CbrXmlParserTest extends TestCase
         self::assertEquals($fetchedAt, $snapshot->fetchedAt);
     }
 
+    /** Парсер отклоняет некорректный XML и неполные данные курсов. */
     #[DataProvider('invalidDocuments')]
     public function testRejectsInvalidDocuments(string $content): void
     {
@@ -77,21 +80,22 @@ final class CbrXmlParserTest extends TestCase
         );
     }
 
+    /** Возвращает повреждённые и неполные ответы источника. */
     public static function invalidDocuments(): iterable
     {
-        yield 'malformed XML' => [
+        yield 'повреждённый XML' => [
             '<ValCurs',
         ];
 
-        yield 'unexpected root element' => [
+        yield 'неверный корневой элемент' => [
             '<html/>',
         ];
 
-        yield 'missing currencies' => [
+        yield 'отсутствуют все валюты' => [
             '<ValCurs Date="05.12.2026"/>',
         ];
 
-        yield 'missing requested currency' => [
+        yield 'отсутствует запрошенная валюта' => [
             str_replace(
                 '<CharCode>EUR</CharCode>',
                 '<CharCode>GBP</CharCode>',
@@ -99,11 +103,11 @@ final class CbrXmlParserTest extends TestCase
             ),
         ];
 
-        yield 'invalid date' => [
+        yield 'несуществующая дата' => [
             str_replace('05.12.2026', '31.02.2026', self::XML),
         ];
 
-        yield 'zero nominal' => [
+        yield 'нулевой номинал' => [
             str_replace(
                 '<Nominal>100</Nominal>',
                 '<Nominal>0</Nominal>',
@@ -111,7 +115,7 @@ final class CbrXmlParserTest extends TestCase
             ),
         ];
 
-        yield 'negative rate' => [
+        yield 'отрицательный курс' => [
             str_replace(
                 '<Value>8337,8200</Value>',
                 '<Value>-1</Value>',
@@ -120,6 +124,7 @@ final class CbrXmlParserTest extends TestCase
         ];
     }
 
+    /** Парсер запрещает получение снимка с пустым списком валют. */
     public function testRejectsEmptyCurrencyList(): void
     {
         $this->expectException(\InvalidArgumentException::class);

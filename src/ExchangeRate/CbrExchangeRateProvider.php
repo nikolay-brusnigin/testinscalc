@@ -9,9 +9,11 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
+/** Получает курсы ЦБ по HTTP и передаёт ответ XML-парсеру. */
 #[AsAlias(ExchangeRateProviderInterface::class)]
 final readonly class CbrExchangeRateProvider implements ExchangeRateProviderInterface
 {
+    /** Принимает HTTP-клиент, парсер и адрес источника курсов. */
     public function __construct(
         private HttpClientInterface $httpClient,
         private CbrXmlParser $parser,
@@ -20,10 +22,11 @@ final readonly class CbrExchangeRateProvider implements ExchangeRateProviderInte
     ) {
     }
 
+    /** Загружает снимок курсов запрошенных валют. */
     public function fetch(array $currencies): ExchangeRateSnapshot
     {
         if ($currencies === []) {
-            throw new \InvalidArgumentException('Currency list is empty.');
+            throw new \InvalidArgumentException('Список валют пуст.');
         }
 
         try {
@@ -33,7 +36,7 @@ final readonly class CbrExchangeRateProvider implements ExchangeRateProviderInte
             ])->getContent();
         } catch (ExceptionInterface $exception) {
             throw new ProviderUnavailableException(
-                'The exchange rate provider is unavailable.',
+                'Сервис курсов валют недоступен.',
                 previous: $exception,
             );
         }

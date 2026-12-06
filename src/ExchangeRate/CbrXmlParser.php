@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\ExchangeRate;
 
+/** Преобразует XML ЦБ в проверенный снимок курсов за единицу валюты. */
 final class CbrXmlParser
 {
     /**
+     * Разбирает ответ ЦБ и проверяет наличие всех запрошенных валют.
+     *
      * @param list<string> $currencies
      *
      * @throws ProviderUnavailableException
@@ -17,7 +20,7 @@ final class CbrXmlParser
         \DateTimeImmutable $fetchedAt,
     ): ExchangeRateSnapshot {
         if ($currencies === []) {
-            throw new \InvalidArgumentException('Currency list is empty.');
+            throw new \InvalidArgumentException('Список валют пуст.');
         }
 
         $previous = libxml_use_internal_errors(true);
@@ -30,7 +33,7 @@ final class CbrXmlParser
             );
 
             if ($xml === false || $xml->getName() !== 'ValCurs') {
-                throw new ProviderUnavailableException('Invalid CBR XML.');
+                throw new ProviderUnavailableException('Получен некорректный XML от ЦБ РФ.');
             }
 
             $date = trim((string) $xml['Date']);
@@ -42,7 +45,7 @@ final class CbrXmlParser
             );
 
             if ($asOf === false || $asOf->format('d.m.Y') !== $date) {
-                throw new ProviderUnavailableException('Invalid CBR rate date.');
+                throw new ProviderUnavailableException('Некорректная дата курсов валют ЦБ РФ.');
             }
 
             $requested = array_fill_keys($currencies, true);
@@ -69,7 +72,7 @@ final class CbrXmlParser
                     || !preg_match('/\A\d+(?:\.\d+)?\z/', $value)
                 ) {
                     throw new ProviderUnavailableException(
-                        sprintf('Invalid CBR rate for %s.', $code),
+                        sprintf('Некорректный курс валюты %s в ответе ЦБ РФ.', $code),
                     );
                 }
 
@@ -77,7 +80,7 @@ final class CbrXmlParser
 
                 if (!is_finite($rate) || $rate <= 0) {
                     throw new ProviderUnavailableException(
-                        sprintf('Invalid CBR rate for %s.', $code),
+                        sprintf('Некорректный курс валюты %s в ответе ЦБ РФ.', $code),
                     );
                 }
 
@@ -86,7 +89,7 @@ final class CbrXmlParser
 
             if (count($rates) !== count($requested)) {
                 throw new ProviderUnavailableException(
-                    'CBR response does not contain all requested currencies.',
+                    'Ответ ЦБ РФ содержит не все запрошенные валюты.',
                 );
             }
 
