@@ -1,0 +1,7 @@
+rate_limiter:
+    limiters:
+        insurance_calculation:
+            policy: sliding_window
+            limit: '%env(int:INSURANCE_RATE_LIMIT)%'
+            interval: '%env(INSURANCE_RATE_INTERVAL)%'
+            cache_pool: insurance_rate_limiter.cache

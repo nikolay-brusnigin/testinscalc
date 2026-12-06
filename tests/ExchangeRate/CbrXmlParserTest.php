@@ -67,6 +67,19 @@ final class CbrXmlParserTest extends TestCase
         self::assertEquals($fetchedAt, $snapshot->fetchedAt);
     }
 
+    /** Ошибочный курс невыбранной валюты не мешает загрузке нужной валюты. */
+    public function testIgnoresInvalidUnrequestedCurrency(): void
+    {
+        $snapshot = (new CbrXmlParser())->parse(
+            str_replace('<Value>90,2736</Value>', '<Value>invalid</Value>', self::XML),
+            ['USD'],
+            new \DateTimeImmutable('2026-12-06T10:00:00+00:00'),
+        );
+
+        self::assertSame(['USD'], array_keys($snapshot->rates));
+        self::assertEqualsWithDelta(83.3782, $snapshot->rates['USD'], 0.0000000001);
+    }
+
     /** Парсер отклоняет некорректный XML и неполные данные курсов. */
     #[DataProvider('invalidDocuments')]
     public function testRejectsInvalidDocuments(string $content): void
@@ -107,6 +120,18 @@ final class CbrXmlParserTest extends TestCase
             str_replace('05.12.2026', '31.02.2026', self::XML),
         ];
 
+        yield 'отсутствует дата курсов' => [
+            str_replace(' Date="05.12.2026"', '', self::XML),
+        ];
+
+        yield 'неверный формат даты курсов' => [
+            str_replace('05.12.2026', '2026-12-05', self::XML),
+        ];
+
+        yield 'дубликат запрошенной валюты' => [
+            str_replace('<CharCode>CNY</CharCode>', '<CharCode>USD</CharCode>', self::XML),
+        ];
+
         yield 'нулевой номинал' => [
             str_replace(
                 '<Nominal>100</Nominal>',
@@ -115,12 +140,52 @@ final class CbrXmlParserTest extends TestCase
             ),
         ];
 
+        yield 'отсутствует номинал' => [
+            str_replace('<Nominal>100</Nominal>', '', self::XML),
+        ];
+
+        yield 'отрицательный номинал' => [
+            str_replace('<Nominal>100</Nominal>', '<Nominal>-1</Nominal>', self::XML),
+        ];
+
+        yield 'дробный номинал' => [
+            str_replace('<Nominal>100</Nominal>', '<Nominal>1.5</Nominal>', self::XML),
+        ];
+
+        yield 'текст вместо номинала' => [
+            str_replace('<Nominal>100</Nominal>', '<Nominal>invalid</Nominal>', self::XML),
+        ];
+
+        yield 'номинал превышает предел целого числа' => [
+            str_replace('<Nominal>100</Nominal>', '<Nominal>'.PHP_INT_MAX.'0</Nominal>', self::XML),
+        ];
+
+        yield 'отсутствует значение курса' => [
+            str_replace('<Value>8337,8200</Value>', '', self::XML),
+        ];
+
+        yield 'нулевой курс' => [
+            str_replace('<Value>8337,8200</Value>', '<Value>0</Value>', self::XML),
+        ];
+
         yield 'отрицательный курс' => [
             str_replace(
                 '<Value>8337,8200</Value>',
                 '<Value>-1</Value>',
                 self::XML,
             ),
+        ];
+
+        yield 'текст вместо курса' => [
+            str_replace('<Value>8337,8200</Value>', '<Value>invalid</Value>', self::XML),
+        ];
+
+        yield 'неверный десятичный разделитель курса' => [
+            str_replace('<Value>8337,8200</Value>', '<Value>83,37,82</Value>', self::XML),
+        ];
+
+        yield 'переполнение курса' => [
+            str_replace('<Value>8337,8200</Value>', '<Value>'.str_repeat('9', 400).'</Value>', self::XML),
         ];
     }
 

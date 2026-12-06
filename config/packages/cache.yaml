@@ -5,9 +5,18 @@ cache:
         exchange_rates.cache:
             adapters: ['cache.adapter.redis']
             provider: '%env(REDIS_URL)%'
+
+        insurance_rate_limiter.cache:
+            adapters: ['cache.adapter.redis']
+            provider: '%env(REDIS_URL)%'
+
 when@test:
     cache:
         pools:
             exchange_rates.cache:
+                provider: '%env(TEST_REDIS_URL)%'
+                public: true
+
+            insurance_rate_limiter.cache:
                 provider: '%env(TEST_REDIS_URL)%'
                 public: true

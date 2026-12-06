@@ -15,23 +15,40 @@ use Symfony\Component\Cache\Adapter\RedisAdapter;
 /** Проверяет расчёт и единый формат HTTP-ответов с настоящим Redis. */
 final class InsuranceControllerTest extends WebTestCase
 {
+    private const REQUEST_LIMIT = 3;
+    private const RATE_LIMIT_ENVIRONMENT = [
+        'INSURANCE_RATE_LIMIT' => '3',
+        'INSURANCE_RATE_INTERVAL' => '1 minute',
+    ];
+
     private KernelBrowser $client;
     private RedisAdapter $pool;
+    private RedisAdapter $rateLimiterPool;
     private ExchangeRateStoreInterface $store;
+    private string $ratesNamespace;
+    private string $rateLimiterNamespace;
+    private bool $hasPerformedRequest = false;
+    private array $savedEnvironment;
+    private array $savedServer;
+    private array $savedProcessEnvironment = [];
 
     /** Создаёт отдельное пространство ключей Redis для каждого теста. */
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->client = self::createClient();
-        $this->pool = new RedisAdapter(
-            new Client($_ENV['TEST_REDIS_URL']),
-            'test_api_insurance_'.bin2hex(random_bytes(8)),
-        );
+        $this->savedEnvironment = $_ENV;
+        $this->savedServer = $_SERVER;
 
-        self::getContainer()->set('exchange_rates.cache', $this->pool);
-        $this->store = self::getContainer()->get(ExchangeRateStoreInterface::class);
+        foreach (self::RATE_LIMIT_ENVIRONMENT as $name => $value) {
+            $this->savedProcessEnvironment[$name] = getenv($name);
+            $_ENV[$name] = $_SERVER[$name] = $value;
+            putenv($name.'='.$value);
+        }
+
+        $this->ratesNamespace = 'test_api_insurance_'.bin2hex(random_bytes(8));
+        $this->rateLimiterNamespace = 'test_api_limiter_'.bin2hex(random_bytes(8));
+        $this->startClient();
     }
 
     /** Удаляет только ключи текущего теста. */
@@ -41,9 +58,107 @@ final class InsuranceControllerTest extends WebTestCase
             if (isset($this->pool)) {
                 $this->pool->clear();
             }
+
+            if (isset($this->rateLimiterPool)) {
+                $this->rateLimiterPool->clear();
+            }
         } finally {
             parent::tearDown();
+
+            $_ENV = $this->savedEnvironment;
+            $_SERVER = $this->savedServer;
+
+            foreach ($this->savedProcessEnvironment as $name => $value) {
+                putenv($value === false ? $name : $name.'='.$value);
+            }
         }
+    }
+
+    /** Проверяет порог из конфигурации и сохранение счётчика после перезапуска ядра. */
+    public function testRateLimitPersistsAcrossKernelReboots(): void
+    {
+        $this->saveRates(['EUR' => 80.0]);
+
+        for ($request = 0; $request < self::REQUEST_LIMIT; ++$request) {
+            $this->sendJson(self::validRequest());
+            self::assertResponseStatusCodeSame(200);
+        }
+
+        $this->sendJson(self::validRequest());
+
+        $this->assertRateLimitResponse();
+    }
+
+    /** Проверяет независимые счётчики клиентов с разными IP-адресами. */
+    public function testRateLimitIsIndependentForEachClientIp(): void
+    {
+        $this->saveRates(['EUR' => 80.0]);
+
+        for ($request = 0; $request < self::REQUEST_LIMIT; ++$request) {
+            $this->sendJson(self::validRequest(), ['REMOTE_ADDR' => '192.0.2.10']);
+            self::assertResponseStatusCodeSame(200);
+        }
+
+        $this->sendJson(self::validRequest(), ['REMOTE_ADDR' => '192.0.2.10']);
+        $this->assertRateLimitResponse();
+
+        $this->sendJson(self::validRequest(), ['REMOTE_ADDR' => '192.0.2.11']);
+        self::assertResponseStatusCodeSame(200);
+        self::assertTrue($this->readResponse()->success);
+    }
+
+    /** Проверяет расходование лимита запросами с ошибками входных данных. */
+    #[DataProvider('invalidLimitedRequests')]
+    public function testInvalidRequestConsumesRateLimit(
+        string $body,
+        string $contentType,
+        int $expectedStatus,
+    ): void {
+        for ($request = 0; $request < self::REQUEST_LIMIT; ++$request) {
+            $this->sendRawJson($body, ['CONTENT_TYPE' => $contentType]);
+            $this->assertErrorResponse($expectedStatus);
+        }
+
+        $this->sendJson(self::validRequest());
+
+        $this->assertRateLimitResponse();
+    }
+
+    /** Содержит ошибки валидации, JSON и формата тела запроса. */
+    public static function invalidLimitedRequests(): iterable
+    {
+        yield 'неподдерживаемая страховая сумма' => [
+            json_encode(array_replace(self::validRequest(), ['sumInsured' => 40000]), JSON_THROW_ON_ERROR),
+            'application/json',
+            422,
+        ];
+        yield 'повреждённый JSON' => ['{', 'application/json', 400];
+        yield 'неподдерживаемый Content-Type' => [
+            json_encode(self::validRequest(), JSON_THROW_ON_ERROR),
+            'text/plain',
+            415,
+        ];
+    }
+
+    /** Проверяет, что неподтверждённый заголовок прокси не обходит лимит по IP. */
+    public function testForwardedHeaderDoesNotBypassRateLimit(): void
+    {
+        $this->saveRates(['EUR' => 80.0]);
+
+        for ($request = 0; $request < self::REQUEST_LIMIT; ++$request) {
+            $this->sendJson(self::validRequest(), [
+                'REMOTE_ADDR' => '192.0.2.20',
+                'HTTP_X_FORWARDED_FOR' => '198.51.100.'.($request + 1),
+            ]);
+            self::assertResponseStatusCodeSame(200);
+        }
+
+        $this->sendJson(self::validRequest(), [
+            'REMOTE_ADDR' => '192.0.2.20',
+            'HTTP_X_FORWARDED_FOR' => '198.51.100.100',
+        ]);
+
+        $this->assertRateLimitResponse();
     }
 
     /** Проверяет стоимость, оба тарифа и включительное число дней через HTTP. */
@@ -310,23 +425,66 @@ final class InsuranceControllerTest extends WebTestCase
     }
 
     /** Отправляет JSON с сохранением различия между int и float. */
-    private function sendJson(array $request): void
+    private function sendJson(array $request, array $server = []): void
     {
         $this->sendRawJson(json_encode(
             $request,
             JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION,
-        ));
+        ), $server);
     }
 
     /** Отправляет тело запроса через настоящий HTTP-стек Symfony. */
-    private function sendRawJson(string $body): void
+    private function sendRawJson(string $body, array $server = []): void
     {
+        if ($this->hasPerformedRequest) {
+            self::ensureKernelShutdown();
+            $this->startClient();
+        }
+
         $this->client->request(
             'POST',
             '/api/insurance/calculate',
-            server: ['CONTENT_TYPE' => 'application/json'],
+            server: array_replace([
+                'CONTENT_TYPE' => 'application/json',
+                'REMOTE_ADDR' => '192.0.2.1',
+            ], $server),
             content: $body,
         );
+        $this->hasPerformedRequest = true;
+    }
+
+    /** Подключает к новому ядру реальные Redis-пулы с прежними пространствами ключей. */
+    private function startClient(): void
+    {
+        $this->client = self::createClient();
+        $this->pool = new RedisAdapter(
+            new Client($_ENV['TEST_REDIS_URL']),
+            $this->ratesNamespace,
+        );
+        $this->rateLimiterPool = new RedisAdapter(
+            new Client($_ENV['TEST_REDIS_URL']),
+            $this->rateLimiterNamespace,
+        );
+
+        self::getContainer()->set('exchange_rates.cache', $this->pool);
+        self::getContainer()->set('insurance_rate_limiter.cache', $this->rateLimiterPool);
+        $this->store = self::getContainer()->get(ExchangeRateStoreInterface::class);
+    }
+
+    /** Проверяет русский текст ошибки, общий DTO и время до повторного запроса. */
+    private function assertRateLimitResponse(): void
+    {
+        $response = $this->assertErrorResponse(429);
+
+        self::assertSame('Слишком много запросов. Повторите попытку позже.', $response->error);
+        self::assertResponseHasHeader('Retry-After');
+
+        $retryAfter = $this->client->getResponse()->headers->get('Retry-After');
+        self::assertNotNull($retryAfter);
+        self::assertMatchesRegularExpression('/\A[0-9]+\z/', $retryAfter);
+        self::assertGreaterThan(0, (int) $retryAfter);
+        // Symfony округляет время окна вверх до целой секунды.
+        self::assertLessThanOrEqual(61, (int) $retryAfter);
     }
 
     /** Читает JSON и проверяет обязательные поля общего DTO ответа. */

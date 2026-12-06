@@ -7,10 +7,13 @@ namespace App\Tests\Command;
 use App\ExchangeRate\ExchangeRateSnapshot;
 use App\ExchangeRate\ExchangeRateStoreInterface;
 use Psr\Cache\CacheItemPoolInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Predis\Client;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\ApplicationTester;
+use Symfony\Component\Cache\Adapter\RedisAdapter;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\LockInterface;
 use Symfony\Component\Lock\Store\FlockStore;
@@ -84,11 +87,13 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
     }
 
     /** Ошибка источника сохраняет прежние курсы и освобождает блокировку. */
-    public function testProviderFailurePreservesRatesAndReleasesLock(): void
+    #[DataProvider('providerFailures')]
+    public function testProviderFailurePreservesRatesAndReleasesLock(
+        string $path,
+        string $expectedMessage,
+    ): void
     {
-        $tester = $this->prepareCommand(
-            '/scripts/XML_daily-unavailable.asp',
-        );
+        $tester = $this->prepareCommand($path);
 
         $previous = new ExchangeRateSnapshot(
             asOf: new \DateTimeImmutable('2026-12-04T00:00:00+03:00'),
@@ -105,7 +110,7 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
 
         self::assertNotSame(Command::SUCCESS, $status);
         self::assertStringContainsString(
-            'Сервис курсов валют недоступен.',
+            $expectedMessage,
             $tester->getDisplay(),
         );
         self::assertEquals($previous, $this->store->get());
@@ -117,6 +122,19 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
         } finally {
             $lock->release();
         }
+    }
+
+    /** Возвращает ошибку HTTP и успешный HTTP-ответ с невалидным XML. */
+    public static function providerFailures(): iterable
+    {
+        yield 'источник возвращает 503' => [
+            '/scripts/XML_daily-unavailable.asp',
+            'Сервис курсов валют недоступен.',
+        ];
+        yield 'успешный ответ не содержит XML курсов' => [
+            '/__admin/health',
+            'Получен некорректный XML от ЦБ РФ.',
+        ];
     }
 
     /** Занятая блокировка предотвращает повторное обновление курсов. */
@@ -154,8 +172,11 @@ final class RefreshExchangeRatesCommandTest extends KernelTestCase
         $kernel = self::bootKernel();
         $container = self::getContainer();
 
-        $this->pool = $container->get('exchange_rates.cache');
-        $this->pool->clear();
+        $this->pool = new RedisAdapter(
+            new Client($_ENV['TEST_REDIS_URL']),
+            'test_command_exchange_rates_'.bin2hex(random_bytes(8)),
+        );
+        $container->set('exchange_rates.cache', $this->pool);
 
         $this->store = $container->get(
             ExchangeRateStoreInterface::class,

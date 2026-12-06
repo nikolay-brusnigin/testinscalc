@@ -51,6 +51,7 @@ final class ApiExceptionListener
                 Response::HTTP_NOT_FOUND => 'Запрашиваемый ресурс не найден.',
                 Response::HTTP_METHOD_NOT_ALLOWED => 'Метод запроса не поддерживается.',
                 Response::HTTP_UNSUPPORTED_MEDIA_TYPE => 'Ожидается Content-Type: application/json.',
+                Response::HTTP_TOO_MANY_REQUESTS => 'Слишком много запросов. Повторите попытку позже.',
                 default => $status >= 500
                     ? 'Внутренняя ошибка сервера.'
                     : 'Некорректный запрос.',

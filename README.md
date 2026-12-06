@@ -1,10 +1,11 @@
 # Сервис подсчета страховой суммы
 
-- cron, актуализирующий курсы в redis (src/Command/RefreshExchangeRatesCommand.php)
+- cron, актуализирующий курсы валют в redis (src/Command/RefreshExchangeRatesCommand.php)
 - сам сервис получения курсов валют (src/ExchangeRate)
 - контроллер с эндпоинтом подсчета суммы страхования (src/Controller/InsuranceController.php)
 - сервис калькуляции (src/Insurance/InsuranceCalculator.php)
 - перехват исключений для корректного json-ответа (src/EventListener/ApiExceptionListener.php)
+- Rate limit
 
 Первый запуск:
 ```shell
@@ -16,7 +17,6 @@ make up
 ```shell
 make test
 ```
-
 
 Ручное обновление курсов:
 ```shell
@@ -71,7 +71,8 @@ curl http://localhost:8080/api/insurance/calculate \
 ```
 
 Некорректный JSON возвращает HTTP 400, неподдерживаемый Content-Type — 415,
-ошибки полей — 422, недоступный курс — 503, внутренняя ошибка — 500.
+ошибки полей — 422, превышение лимита запросов — 429, недоступный курс — 503,
+внутренняя ошибка — 500.
 Технические подробности внутренних ошибок не включаются в ответ.
 
 Допустимые суммы и коэффициенты задаются в `insurance.daily_coefficients` в

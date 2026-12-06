@@ -9,6 +9,7 @@ use App\Insurance\Dto\CalculateInsuranceRequest;
 use App\Insurance\InsuranceCalculator;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
+use Symfony\Component\HttpKernel\Attribute\RateLimit;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
@@ -23,6 +24,7 @@ final class InsuranceController
         methods: ['POST'],
         format: 'json',
     )]
+    #[RateLimit('insurance_calculation')]
     public function calculate(
         #[MapRequestPayload(
             acceptFormat: 'json',

@@ -59,6 +59,11 @@ final class CbrXmlParser
                 }
 
                 $nominal = trim((string) $currency->Nominal);
+                $nominalValue = filter_var(
+                    ltrim($nominal, '0'),
+                    FILTER_VALIDATE_INT,
+                    ['options' => ['min_range' => 1]],
+                );
                 $value = str_replace(
                     ',',
                     '.',
@@ -68,7 +73,7 @@ final class CbrXmlParser
                 if (
                     isset($rates[$code])
                     || !ctype_digit($nominal)
-                    || (int) $nominal <= 0
+                    || $nominalValue === false
                     || !preg_match('/\A\d+(?:\.\d+)?\z/', $value)
                 ) {
                     throw new ProviderUnavailableException(
@@ -76,7 +81,7 @@ final class CbrXmlParser
                     );
                 }
 
-                $rate = (float) $value / (int) $nominal;
+                $rate = (float) $value / $nominalValue;
 
                 if (!is_finite($rate) || $rate <= 0) {
                     throw new ProviderUnavailableException(

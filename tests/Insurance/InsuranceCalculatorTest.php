@@ -9,7 +9,9 @@ use App\ExchangeRate\ExchangeRateSnapshot;
 use App\ExchangeRate\ExchangeRateUnavailableException;
 use App\Insurance\Dto\CalculateInsuranceRequest;
 use App\Insurance\Formula\DailyInsuranceFormula;
+use App\Insurance\Formula\InsuranceFormulaInterface;
 use App\Insurance\InsuranceCalculator;
+use App\Tests\Insurance\Formula\AdditionalCoefficientFormula;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Predis\Client;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -91,6 +93,36 @@ final class InsuranceCalculatorTest extends KernelTestCase
         ];
     }
 
+    /** Дни считаются по календарю при смене года и переводе часов. */
+    #[DataProvider('calendarBoundaries')]
+    public function testCountsDaysAcrossCalendarBoundaries(
+        string $startDate,
+        string $endDate,
+    ): void {
+        $this->saveRates(['EUR' => 80.0]);
+        $previousTimezone = date_default_timezone_get();
+        date_default_timezone_set('Europe/Berlin');
+
+        try {
+            $response = $this->calculator->calculate(new CalculateInsuranceRequest(
+                30000, $startDate, $endDate, 'EUR',
+            ));
+        } finally {
+            date_default_timezone_set($previousTimezone);
+        }
+
+        self::assertSame(3, $response->days);
+        self::assertEqualsWithDelta(1.8, $response->totalCost, 0.00000001);
+    }
+
+    /** Возвращает календарные границы с разной длительностью суток. */
+    public static function calendarBoundaries(): iterable
+    {
+        yield 'граница года' => ['2025-12-31', '2026-01-02'];
+        yield 'переход на летнее время' => ['2025-03-29', '2025-03-31'];
+        yield 'переход на зимнее время' => ['2025-10-25', '2025-10-27'];
+    }
+
     /** Конвертация использует полный курс, а ответ округляет курс до четырёх знаков. */
     public function testUsesFullExchangeRatePrecisionForConversion(): void
     {
@@ -126,6 +158,25 @@ final class InsuranceCalculatorTest extends KernelTestCase
         self::assertEqualsWithDelta(1.2, $response->dailyCoefficient, 0.00000001);
         self::assertEqualsWithDelta(3.6, $response->totalCost, 0.00000001);
         self::assertEqualsWithDelta(9.0, $response->totalCostRub, 0.00000001);
+    }
+
+    /** Другая формула применяется до округления и конвертации стоимости. */
+    public function testSupportsAlternativeFormulaAndRoundsMonetaryAmounts(): void
+    {
+        $this->saveRates(['EUR' => 83.37825556]);
+        $calculator = $this->createCalculator(
+            formula: new AdditionalCoefficientFormula(1.237),
+        );
+
+        $response = $calculator->calculate(new CalculateInsuranceRequest(
+            30000, '2025-10-01', '2025-10-03', 'EUR',
+        ));
+
+        self::assertSame(3, $response->days);
+        self::assertEqualsWithDelta(0.6, $response->dailyCoefficient, 0.00000001);
+        self::assertEqualsWithDelta(2.23, $response->totalCost, 0.00000001);
+        self::assertEqualsWithDelta(185.93, $response->totalCostRub, 0.00000001);
+        self::assertEqualsWithDelta(83.3783, $response->exchangeRate, 0.00000001);
     }
 
     /** Некорректный запрос отклоняется даже при отсутствии курсов в кеше. */
@@ -206,6 +257,52 @@ final class InsuranceCalculatorTest extends KernelTestCase
         ));
     }
 
+    /** Неположительные и бесконечные курсы не участвуют в расчёте. */
+    #[DataProvider('invalidExchangeRates')]
+    public function testRejectsInvalidExchangeRate(float $rate): void
+    {
+        $this->saveRates(['EUR' => $rate]);
+
+        $this->expectException(ExchangeRateUnavailableException::class);
+
+        $this->calculator->calculate(new CalculateInsuranceRequest(
+            30000, '2025-10-01', '2025-10-03', 'EUR',
+        ));
+    }
+
+    /** Возвращает повреждённые числовые значения курсов. */
+    public static function invalidExchangeRates(): iterable
+    {
+        yield 'нулевой курс' => [0.0];
+        yield 'отрицательный курс' => [-80.0];
+        yield 'не число' => [NAN];
+        yield 'положительная бесконечность' => [INF];
+        yield 'отрицательная бесконечность' => [-INF];
+    }
+
+    /** Ошибка чтения повреждённого снимка сохраняется как причина ошибки курса. */
+    public function testWrapsCacheReadFailure(): void
+    {
+        $item = $this->pool->getItem('snapshot');
+        $item->set('повреждённый снимок курсов');
+        self::assertTrue($this->pool->save($item));
+
+        try {
+            $this->calculator->calculate(new CalculateInsuranceRequest(
+                30000, '2025-10-01', '2025-10-03', 'EUR',
+            ));
+        } catch (ExchangeRateUnavailableException $exception) {
+            self::assertInstanceOf(
+                \UnexpectedValueException::class,
+                $exception->getPrevious(),
+            );
+
+            return;
+        }
+
+        self::fail('Ожидалась ошибка чтения курсов.');
+    }
+
     /** Некорректный результат формулы считается ошибкой сервера. */
     public function testInvalidResponseIsAServerError(): void
     {
@@ -219,6 +316,29 @@ final class InsuranceCalculatorTest extends KernelTestCase
         ));
     }
 
+    /** Неконечный результат заменённой формулы отклоняется до сериализации. */
+    #[DataProvider('nonFiniteFormulaCoefficients')]
+    public function testRejectsNonFiniteFormulaResult(float $coefficient): void
+    {
+        $this->saveRates(['EUR' => 80.0]);
+        $calculator = $this->createCalculator(
+            formula: new AdditionalCoefficientFormula($coefficient),
+        );
+
+        $this->expectException(\LogicException::class);
+
+        $calculator->calculate(new CalculateInsuranceRequest(
+            30000, '2025-10-01', '2025-10-03', 'EUR',
+        ));
+    }
+
+    /** Возвращает коэффициенты, дающие неконечную стоимость. */
+    public static function nonFiniteFormulaCoefficients(): iterable
+    {
+        yield 'не число' => [NAN];
+        yield 'бесконечность' => [INF];
+    }
+
     /**
      * Создаёт калькулятор с указанными тарифами и разрешёнными валютами.
      *
@@ -228,9 +348,10 @@ final class InsuranceCalculatorTest extends KernelTestCase
     private function createCalculator(
         ?array $dailyCoefficients = null,
         array $currencies = ['USD', 'EUR'],
+        ?InsuranceFormulaInterface $formula = null,
     ): InsuranceCalculator {
         return new InsuranceCalculator(
-            formula: new DailyInsuranceFormula(),
+            formula: $formula ?? new DailyInsuranceFormula(),
             exchangeRateStore: $this->store,
             validator: self::getContainer()->get(ValidatorInterface::class),
             dailyCoefficients: $dailyCoefficients
