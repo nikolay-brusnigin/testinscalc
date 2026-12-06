@@ -1,0 +1,15 @@
+.idea
+
+###> phpunit/phpunit ###
+/phpunit.xml
+/.phpunit.cache/
+###< phpunit/phpunit ###
+
+/vendor/
+/var/
+/.env.local
+/.env.local.php
+/.env.*.local
+/.symfony.local.yaml
+/config/reference.php
+/config/schema.json

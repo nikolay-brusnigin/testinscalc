@@ -1,1 +1,8 @@
-# testinscalc
+# Сервис подсчета страховой суммы
+
+Первый запуск:
+```shell
+make build
+make up
+```
+
