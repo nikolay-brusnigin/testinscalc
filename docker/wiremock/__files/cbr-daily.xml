@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ValCurs Date="05.12.2026" name="Foreign Currency Market">
+    <Valute ID="R01235">
+        <CharCode>USD</CharCode>
+        <Nominal>100</Nominal>
+        <Value>8337,8200</Value>
+    </Valute>
+    <Valute ID="R01239">
+        <CharCode>EUR</CharCode>
+        <Nominal>1</Nominal>
+        <Value>90,2736</Value>
+    </Valute>
+    <Valute ID="R01375">
+        <CharCode>CNY</CharCode>
+        <Nominal>1</Nominal>
+        <Value>11,4523</Value>
+    </Valute>
+</ValCurs>

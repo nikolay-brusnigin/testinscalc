@@ -1,0 +1,13 @@
+{
+    "request": {
+        "method": "GET",
+        "urlPath": "/scripts/XML_daily.asp"
+    },
+    "response": {
+        "status": 200,
+        "headers": {
+            "Content-Type": "application/xml; charset=utf-8"
+        },
+        "bodyFileName": "cbr-daily.xml"
+    }
+}

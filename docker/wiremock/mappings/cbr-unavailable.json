@@ -1,0 +1,13 @@
+{
+    "request": {
+        "method": "GET",
+        "urlPath": "/scripts/XML_daily-unavailable.asp"
+    },
+    "response": {
+        "status": 503,
+        "headers": {
+            "Content-Type": "text/plain; charset=utf-8"
+        },
+        "body": "CBR is temporarily unavailable."
+    }
+}
